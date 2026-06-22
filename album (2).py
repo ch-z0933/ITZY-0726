@@ -78,7 +78,7 @@ TW_API = "https://www.kmonstar.com.tw/products/%E6%87%89%E5%8B%9F-260726-itzy-mo
 INTL_API = "https://kmonstar.com/api/v1/event/detail/8c9c8971-dc39-4355-90b3-14e440cf30e4"
 
 ITEM_NAME = "ITZY 0726 團體簽售"
-INTL_INITIAL_STOCK = 10000
+INTL_INITIAL_STOCK = 20000
 
 LOG_COLUMNS = ['時間', '張數', '來源', '總銷售量', '台灣版總銷量', '國際版總銷量']
 
