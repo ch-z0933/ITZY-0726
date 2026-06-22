@@ -35,40 +35,14 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# 隱藏工具列、右上角⋮、左上角 Streamlit、側邊欄、頁首頁尾
 st.markdown("""
 <style>
-
-/* 右上角⋮工具列 */
-[data-testid="stToolbar"] {
-    display: none;
-}
-
-/* 左上角 Streamlit icon */
-[data-testid="stDecoration"] {
-    display: none;
-}
-
-/* 左側 Sidebar */
-[data-testid="stSidebar"] {
-    display: none;
-}
-
-/* Header */
-header {
-    visibility: hidden;
-}
-
-/* Footer */
-footer {
-    visibility: hidden;
-}
-
-/* Main Menu */
-#MainMenu {
-    visibility: hidden;
-}
-
+[data-testid="stToolbar"] {display: none;}
+[data-testid="stDecoration"] {display: none;}
+[data-testid="stSidebar"] {display: none;}
+header {visibility: hidden;}
+footer {visibility: hidden;}
+#MainMenu {visibility: hidden;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -90,9 +64,6 @@ CHECK_SECONDS = 20
 # =========================
 if 'log_df' not in st.session_state:
     st.session_state.log_df = pd.DataFrame(columns=LOG_COLUMNS)
-
-if 'bootstrapped' not in st.session_state:
-    st.session_state.bootstrapped = False
 
 # =========================
 # 4. Google Sheet
@@ -126,8 +97,8 @@ def sync_from_cloud():
             wks.append_row(LOG_COLUMNS)
             return pd.DataFrame(columns=LOG_COLUMNS)
 
-        # 舊版只有 4 欄時，自動補成新版 6 欄，不清空舊資料
         headers = values[0]
+
         if headers[:4] != ['時間', '張數', '來源', '總銷售量']:
             st.sidebar.error("Google Sheet 第一列欄位錯誤，請確認是：時間、張數、來源、總銷售量")
             return pd.DataFrame(columns=LOG_COLUMNS)
@@ -141,6 +112,7 @@ def sync_from_cloud():
 
         rows = values[1:]
         fixed_rows = []
+
         for row in rows:
             row = row + [""] * (len(LOG_COLUMNS) - len(row))
             fixed_rows.append(row[:len(LOG_COLUMNS)])
@@ -166,13 +138,28 @@ def append_sale_log(now_str, diff, source, total_now, tw_now, intl_now):
         wks = ensure_worksheet()
         values = wks.get_all_values()
 
+        # 只防「完全相同一筆」重複寫入，不擋 TW/INTL 同時間分列
         if len(values) > 1:
             latest = values[-1]
+            latest_diff = int(float(latest[1]))
+            latest_source = latest[2]
             latest_total = int(float(latest[3]))
-            if latest_total == int(total_now):
+
+            if (
+                latest_diff == int(diff)
+                and latest_source == source
+                and latest_total == int(total_now)
+            ):
                 return False
 
-        wks.append_row([now_str, int(diff), source, int(total_now), int(tw_now), int(intl_now)])
+        wks.append_row([
+            now_str,
+            int(diff),
+            source,
+            int(total_now),
+            int(tw_now),
+            int(intl_now)
+        ])
         return True
 
     except Exception as e:
@@ -189,7 +176,11 @@ def get_tw_sales_once(session):
         "Referer": "https://www.kmonstar.com.tw/"
     }
 
-    res = session.get(f"{TW_API}?t={int(time.time())}", headers=headers, timeout=10)
+    res = session.get(
+        f"{TW_API}?t={int(time.time())}",
+        headers=headers,
+        timeout=10
+    )
     res.raise_for_status()
     data = res.json()
 
@@ -198,6 +189,7 @@ def get_tw_sales_once(session):
         return None
 
     total_sold = 0
+
     for v in variants:
         inventory_qty = v.get("inventory_quantity", None)
         if inventory_qty is None:
@@ -213,14 +205,12 @@ def get_tw_sales(session):
         if first is None:
             return None
 
-        # 如果台灣站偶發回傳異常低值，第二次確認
         time.sleep(1)
         second = get_tw_sales_once(session)
 
         if second is None:
             return first
 
-        # 兩次差太多時，取較大的那個，避免短暫掉到 75
         if abs(second - first) > MAX_REASONABLE_DROP:
             return max(first, second)
 
@@ -234,12 +224,16 @@ def get_intl_sales(session):
     headers = {
         "User-Agent": "Mozilla/5.0",
         "Accept": "application/json, text/plain, */*",
-        "Referer": "https://kmonstar.com/zh/eventproductdetail/72fc931d-ebc0-4208-9a7c-e6e8d8b8643e",
+        "Referer": "https://kmonstar.com/zh/eventproductdetail/8c9c8971-dc39-4355-90b3-14e440cf30e4",
         "Origin": "https://kmonstar.com",
     }
 
     try:
-        res = session.get(f"{INTL_API}?t={int(time.time())}", headers=headers, timeout=10)
+        res = session.get(
+            f"{INTL_API}?t={int(time.time())}",
+            headers=headers,
+            timeout=10
+        )
 
         if res.status_code != 200:
             st.sidebar.warning(f"國際 API 狀態碼：{res.status_code}")
@@ -249,6 +243,7 @@ def get_intl_sales(session):
         options = data.get("data", {}).get("optionList", [])
 
         total_sold = 0
+
         for o in options:
             stock_ko = o.get("stockKo", {}).get("quantity")
             if stock_ko is not None:
@@ -346,15 +341,16 @@ if not log_df.empty:
     if int(log_df.iloc[0]['國際版總銷量']) >= 0:
         last_intl_in_sheet = int(log_df.iloc[0]['國際版總銷量'])
 
+# Sheet 完全空白時，從 0 開始，第一次已有銷量也會寫入
 if last_tw_in_sheet is None:
-    last_tw_in_sheet = tw_now
+    last_tw_in_sheet = 0 if last_total_in_sheet == 0 else tw_now
 
 if last_intl_in_sheet is None:
-    last_intl_in_sheet = intl_now
+    last_intl_in_sheet = 0 if last_total_in_sheet == 0 else intl_now
 
 diff = total_now - last_total_in_sheet
 
-# 避免台灣 API 短暫掉到 75 造成假退單
+# 避免 API 短暫異常掉數造成假退單
 if diff < -MAX_REASONABLE_DROP:
     st.sidebar.warning(f"偵測到異常大幅下降：{diff}，本輪不寫入。")
     total_now = last_total_in_sheet
@@ -362,69 +358,63 @@ if diff < -MAX_REASONABLE_DROP:
     intl_now = last_intl_in_sheet
     skip_write = True
 
-# 第一次啟動且 Sheet 是空的，不補舊單
-if not st.session_state.bootstrapped and last_total_in_sheet == 0:
-    st.session_state.bootstrapped = True
+if diff != 0 and not skip_write:
+    tw_delta = tw_now - last_tw_in_sheet
+    intl_delta = intl_now - last_intl_in_sheet
 
-else:
-    if diff != 0 and not skip_write:
-        tw_delta = tw_now - last_tw_in_sheet
-        intl_delta = intl_now - last_intl_in_sheet
+    new_entries = []
 
-        new_entries = []
+    if tw_delta != 0:
+        tw_source = f"TW+{tw_delta}" if tw_delta > 0 else f"TW退{abs(tw_delta)}"
 
-        # 台灣版變動，獨立寫一列
-        if tw_delta != 0:
-            tw_source = f"TW+{tw_delta}" if tw_delta > 0 else f"TW退{abs(tw_delta)}"
+        ok = append_sale_log(
+            now,
+            tw_delta,
+            tw_source,
+            total_now,
+            tw_now,
+            intl_now
+        )
 
-            ok = append_sale_log(
-                now,
-                tw_delta,
-                tw_source,
-                total_now,
-                tw_now,
-                intl_now
-            )
+        if ok:
+            new_entries.append({
+                '時間': now,
+                '張數': int(tw_delta),
+                '來源': tw_source,
+                '總銷售量': int(total_now),
+                '台灣版總銷量': int(tw_now),
+                '國際版總銷量': int(intl_now)
+            })
 
-            if ok:
-                new_entries.append({
-                    '時間': now,
-                    '張數': int(tw_delta),
-                    '來源': tw_source,
-                    '總銷售量': int(total_now),
-                    '台灣版總銷量': int(tw_now),
-                    '國際版總銷量': int(intl_now)
-                })
+    if intl_delta != 0:
+        intl_source = f"INTL+{intl_delta}" if intl_delta > 0 else f"INTL退{abs(intl_delta)}"
 
-        # 國際版變動，獨立寫一列
-        if intl_delta != 0:
-            intl_source = f"INTL+{intl_delta}" if intl_delta > 0 else f"INTL退{abs(intl_delta)}"
+        ok = append_sale_log(
+            now,
+            intl_delta,
+            intl_source,
+            total_now,
+            tw_now,
+            intl_now
+        )
 
-            ok = append_sale_log(
-                now,
-                intl_delta,
-                intl_source,
-                total_now,
-                tw_now,
-                intl_now
-            )
+        if ok:
+            new_entries.append({
+                '時間': now,
+                '張數': int(intl_delta),
+                '來源': intl_source,
+                '總銷售量': int(total_now),
+                '台灣版總銷量': int(tw_now),
+                '國際版總銷量': int(intl_now)
+            })
 
-            if ok:
-                new_entries.append({
-                    '時間': now,
-                    '張數': int(intl_delta),
-                    '來源': intl_source,
-                    '總銷售量': int(total_now),
-                    '台灣版總銷量': int(tw_now),
-                    '國際版總銷量': int(intl_now)
-                })
+    if new_entries:
+        new_entry_df = pd.DataFrame(new_entries)
+        st.session_state.log_df = pd.concat(
+            [new_entry_df, log_df],
+            ignore_index=True
+        )
 
-        if new_entries:
-            new_entry_df = pd.DataFrame(new_entries)
-            st.session_state.log_df = pd.concat(
-                [new_entry_df, log_df],
-                ignore_index=True
-            )
 # =========================
 # 8. 畫面顯示
 # =========================
